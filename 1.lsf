@@ -1,0 +1,102 @@
+switchtolayout;
+deleteall;
+
+# --- 1. Parameters (1550 nm telecom, 20 um x 20 um domain, 12-fold Faraday + Gaussian defect) ---
+c0 = 299792458;
+lam0 = 1.55e-6;          # 1550 nm in meters
+f0_est = c0 / lam0;
+
+L_dom = 20e-6;          # 20 um x 20 um domain
+N_pts = 401;            # Start coarse (e.g. 401 or 501); increase to 2001 for 10 nm grid
+x = transpose(linspace(-L_dom/2, L_dom/2, N_pts));   # N_pts x 1 column vector
+y = transpose(linspace(-L_dom/2, L_dom/2, N_pts));   # N_pts x 1 column vector
+
+n_base = 1.44;          # SiO2 background
+gamma = 2.03;           # Optical scaling coefficient
+Ad = 0.8;               # Gaussian defect amplitude
+w0 = 1.2e-6;            # Defect radius (1.2 um)
+k_wave = 2*pi / 1.55e-6;
+
+# 12-fold wave superposition using N_pts x N_pts matrices
+eta = matrix(N_pts, N_pts);
+ones_col = ones(N_pts, 1);
+for (m = 1:12) {
+    theta = (m - 1) * pi / 6;
+    phase_x = k_wave * cos(theta) * x;   # N_pts x 1
+    phase_y = k_wave * sin(theta) * y;   # N_pts x 1
+    eta = eta + cos(phase_x * transpose(ones_col) + ones_col * transpose(phase_y));
+}
+eta = eta / 12;
+eta_norm = (eta - min(eta)) / (max(eta) - min(eta));
+
+# Spatial coordinates for Gaussian defect (both N_pts x N_pts)
+X = x * transpose(ones_col);
+Y = ones_col * transpose(y);
+defect = Ad * exp(-(X^2 + Y^2) / (w0^2));
+
+n_map = n_base + gamma * (eta_norm - defect);
+# Clamp refractive index to [1.44, 3.47]
+n_map = pinch(n_map);
+for (i = 1:N_pts) {
+    for (j = 1:N_pts) {
+        if (n_map(i,j) < 1.44) { n_map(i,j) = 1.44; }
+        if (n_map(i,j) > 3.47) { n_map(i,j) = 3.47; }
+    }
+}
+
+# Build NxMx2 array for 2D importnk2 (pass 1D vectors to importnk2)
+x_vec = linspace(-L_dom/2, L_dom/2, N_pts);
+y_vec = linspace(-L_dom/2, L_dom/2, N_pts);
+z_2d = [-0.11e-6; 0.11e-6];   # 220 nm thickness span for 2D import object
+n_2d = matrix(N_pts, N_pts, 2);
+n_2d(:,:,1) = n_map;
+n_2d(:,:,2) = n_map;
+
+# --- 2. Import refractive index structure ---
+addimport;
+set("name", "qcpps_index");
+set("x", 0); set("y", 0); set("z", 0);
+importnk2(n_2d, x_vec, y_vec, z_2d);
+
+# --- 3. Add FDTD region, dipole source, and time monitor ---
+addfdtd;
+set("dimension", "2D");
+set("x", 0); set("x span", L_dom);
+set("y", 0); set("y span", L_dom);
+set("z", 0);
+set("simulation time", 2000e-15);   # 2000 fs ring-down window
+set("x min bc", "PML"); set("x max bc", "PML");
+set("y min bc", "PML"); set("y max bc", "PML");
+
+adddipole;
+set("name", "cavity_source");
+set("x", 0.1e-6); set("y", 0.1e-6); set("z", 0);
+set("wavelength start", 1.45e-6);
+set("wavelength stop", 1.65e-6);
+
+addtime;
+set("name", "ringdown_monitor");
+set("x", 0.15e-6); set("y", 0.0); set("z", 0);
+
+# --- 4. Run and inspect ring-down signal ---
+run;
+
+t = getdata("ringdown_monitor", "t");
+Ex = pinch(getdata("ringdown_monitor", "Ex"));
+
+# Trim early source pulse (e.g., first 200 fs) to examine cavity decay
+idx_decay = find(t >= 200e-15);
+t_decay = t(idx_decay);
+Ex_decay = Ex(idx_decay);
+
+plot(t*1e15, Ex, "Time (fs)", "Ex (V/m)", "Time-Domain Ring-Down");
+
+# FFT spectrum of decaying field
+N_fft = length(Ex_decay);
+dt = t_decay(2) - t_decay(1);
+fs = 1 / dt;
+freq = linspace(0, fs/2, floor(N_fft/2));
+spec = abs(fft(Ex_decay));
+spec_half = spec(1:floor(N_fft/2));
+
+plot(freq*1e-12, spec_half, "Frequency (THz)", "|FFT(Ex)|", "Cavity Spectrum");

@@ -1,0 +1,5 @@
+source("QCPPS_TOP.gds")
+report("QC-PPS DRC", "result.lyrdb")
+holes = input(2, 0)
+holes.space(60.nm, euclidian).output("wall", "Silicon wall < 60 nm")
+holes.width(70.nm, euclidian, angle_limit(30)).output("width", "Hole width < 70 nm")

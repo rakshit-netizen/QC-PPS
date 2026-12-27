@@ -1,0 +1,84 @@
+clear;
+switchtolayout;
+deleteall;
+
+# 1. Spatial grid (20 um x 20 um domain at 10 nm resolution)
+span = 20e-6;
+dx = 10e-9;
+Nx = round(span/dx) + 1;
+Ny = round(span/dx) + 1;
+x = linspace(-span/2, span/2, Nx);
+y = linspace(-span/2, span/2, Ny);
+
+# 2. 12-fold Faraday wave elevation field eta(x, y)
+k0 = 2 * pi / 1.55e-6;
+angles = linspace(0, pi, 13);
+angles = angles(1:12);
+eta = matrix(Ny, Nx);
+
+for (m = 1:length(angles)) {
+    th = angles(m);
+    ct = cos(th);
+    st = sin(th);
+    for (i = 1:Ny) {
+        yi = y(i);
+        for (j = 1:Nx) {
+            eta(i, j) = eta(i, j) + cos(k0 * (x(j) * ct + yi * st));
+        }
+    }
+}
+
+eta_min = min(eta);
+eta_max = max(eta);
+eta_norm = (eta - eta_min) / (eta_max - eta_min);
+
+# 3. Central Gaussian defect & refractive index map [1.44, 3.47]
+A_d = 0.8;
+w0 = 1.2e-6;
+w0_sq = w0^2;
+n_base = 1.44;
+gamma = 2.03;
+n_map = matrix(Ny, Nx);
+
+for (i = 1:Ny) {
+    yi = y(i);
+    for (j = 1:Nx) {
+        xj = x(j);
+        defect_ij = A_d * exp(-(xj^2 + yi^2) / w0_sq);
+        n_val = n_base + gamma * (eta_norm(i, j) - defect_ij);
+        if (n_val < 1.44) {
+            n_val = 1.44;
+        }
+        if (n_val > 3.47) {
+            n_val = 3.47;
+        }
+        n_map(i, j) = n_val;
+    }
+}
+
+# 4. Format as 3D array for 2D importnk2
+z = [-110e-9, 110e-9];
+index = matrix(Nx, Ny, 2);
+index(1:Nx, 1:Ny, 1) = transpose(n_map);
+index(1:Nx, 1:Ny, 2) = transpose(n_map);
+
+# 5. FDTD region & import structure
+addfdtd;
+set("x span", 20e-6);
+set("y span", 20e-6);
+set("z span", 4e-6);
+set("dimension", "2D");
+set("simulation time", 2000e-15);
+
+addimport;
+set("name", "hydrodynamic_qc_surface_defect");
+set("x", 0);
+set("y", 0);
+set("z", 0);
+set("x span", 20e-6);
+set("y span", 20e-6);
+set("z span", 220e-9);
+
+importnk2(index, x, y, z);
+
+? "SUCCESS: Quasicrystal refractive index map generated and imported successfully!";
